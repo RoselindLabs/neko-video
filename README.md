@@ -239,6 +239,8 @@ python scripts/build_release.py
 python scripts/verify_release.py dist/neko-video-1.7.4.zip
 ```
 
-日常源码CI用Linux生产Python3.14.4/SDK2.16.0与Windows最低Python3.12/SDK2.12两组；原8组完整兼容保留在v标签、手动full及有源码变化的夜间验证，另保留固定生产组合。保留完整自有测试、关键媒体/回执/持久防重/打包测试组实际发现、真实ffmpeg/ffprobe烟测和lint/format，不用固定测试总数证明正确；零发现、任何skip、失败或导入错误仍失败。每档最终ZIP仍核摘要/白名单、隔离SDK发现4工具并导入全部包内模块，检查来源必须是解压目录，负向缺模块测试仍拒绝回退源码。`verified-*`包含已验ZIP/checksums并保留14天，不自动Release或部署，Actions原固定SHA不变。纯根目录/docs下Markdown只查文档，不获得源码发布资格；源码上传须同main提交及核心测试/包验证/ci-gate/publish-gate成功，受控手动同HEAD核心验证可用于文档HEAD发版，不做空提交或调用真实模型/QQ。
+日常源码CI用Ubuntu 24.04 / Python 3.14.4 / SDK 2.23.0生产组合与Windows最低Python 3.12 / SDK 2.12.0两组；v标签、手动full及有源码变化的夜间验证保留生产组合及原8组完整兼容矩阵，Linux兼容组跟随 `ubuntu-latest`。
+
+每个Linux组合都用系统ffmpeg和ffprobe实际解码合成媒体；若缺少其中之一，限时从Ubuntu签名仓库安装，失败不能跳过烟测。完整自有测试仍要求实际发现关键媒体、回执、持久防重和打包测试组，并通过lint/format；零发现、任何skip、失败或导入错误仍失败。每档最终ZIP仍核摘要/白名单、隔离SDK发现4工具并导入全部包内模块，检查来源必须是解压目录，负向缺模块测试仍拒绝回退源码。`verified-*`包含已验ZIP/checksums并保留14天，不自动Release或部署，Actions原固定SHA不变。纯根目录/docs下Markdown只查文档，不获得源码发布资格；源码上传须同main提交及核心测试/包验证/ci-gate/publish-gate成功，受控手动同HEAD核心验证可用于文档HEAD发版，不做空提交或调用真实模型/QQ。
 
 本项目为独立仓库，保留派生代码的作者和来源说明，不把独立建库等同于全部原创。采用MIT许可，见[LICENSE](LICENSE)与[NOTICE](NOTICE.md)。

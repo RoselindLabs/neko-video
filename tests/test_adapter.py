@@ -84,7 +84,8 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(props["offset"]["default"], 0)
         self.assertEqual(set(props), {"media_id", "offset"})
         sender = next(x for x in tools if x["name"] == "neko_video_send")
-        self.assertEqual(sender["metadata"]["platforms"], ["qq"])
+        scope = sender if "platforms" in sender else sender["metadata"]
+        self.assertEqual(scope["platforms"], ["qq"])
         manifest = json.loads(
             (Path(__file__).parents[1] / "_manifest.json").read_text(encoding="utf-8")
         )

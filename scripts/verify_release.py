@@ -33,7 +33,9 @@ assert all(item['name'].startswith('neko_video_') for item in tools)
 for item in tools:
     if item['name'] != 'neko_video_info':
         assert item['metadata']['trusted_context'] == 'neko.tools.context.v1'
-assert next(item for item in tools if item['name'] == 'neko_video_send')['metadata']['platforms'] == ['qq']
+sender = next(item for item in tools if item['name'] == 'neko_video_send')
+scope = sender if 'platforms' in sender else sender['metadata']
+assert scope['platforms'] == ['qq'], scope['platforms']
 # Also exercise standalone discovery and eagerly import every packaged module.
 standalone = importlib.import_module('plugin')
 assert len(collect_components(standalone.create_plugin())) == len(collect_components(plugin))
