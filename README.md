@@ -2,6 +2,12 @@
 
 暂缓方案：[Gemini原生视频理解计划](PLAN_GEMINI_VIDEO.md)（仅留档，未实施；当前仍使用抽帧＋ASR）。
 
+## 1.7.4：回复时带上对应历史分享的文字资料
+
+在提供 `maisaka.replyer.prepare_history` 的维护版 Host 1.4.6 上，Replyer 用本轮历史条目的完整消息 ID 和会话 ID 精确匹配已有临时记录。自身消息、当前回复目标和未命中项不返回；宿主通过本轮句柄关联文字参考。目标仍走 `before_model_request`，不从渲染后的正文猜测历史来源。
+
+两路一起最多 4 条、6000 字符（含插件文字标识）。有回复目标时为它预留 1 条、3000 字符，即使目标记录稍后才到也不超额。每次重试按当前记录、15 分钟有效期、插件/群私/抖音开关重算；不补查网络，不修改原发言。资料标为非用户原话、未分析画面或音频。Host 1.4.5 不注册新 hook，保留原前缀匹配与目标注入，Planner/Focus 沿用原规则。若升级到 1.4.6，请使用已注册上述 hook 的维护构建，未提供该 hook 的同版本宿主会拒绝组件注册。
+
 ## 1.7.3：精简四工具文案
 
 info保留平台文字来源、首P和摘要/字幕范围；open按内容展示封面、视频编号及多P范围，省去重复教程。analyze保留实际帧数、音频状态、采样与转写局限，仅长结果显示缓存分页；send区分平台确认与收件人显示。未知请求仍禁止重试、重开或换编号，不因编号过期解除。仅调整说明和条件展示，分析/发送流程与保护不变。
@@ -230,7 +236,7 @@ python scripts/test_strict.py
 ruff check .
 ruff format --check .
 python scripts/build_release.py
-python scripts/verify_release.py dist/neko-video-1.7.3.zip
+python scripts/verify_release.py dist/neko-video-1.7.4.zip
 ```
 
 日常源码CI用Linux生产Python3.14.4/SDK2.16.0与Windows最低Python3.12/SDK2.12两组；原8组完整兼容保留在v标签、手动full及有源码变化的夜间验证，另保留固定生产组合。保留完整自有测试、关键媒体/回执/持久防重/打包测试组实际发现、真实ffmpeg/ffprobe烟测和lint/format，不用固定测试总数证明正确；零发现、任何skip、失败或导入错误仍失败。每档最终ZIP仍核摘要/白名单、隔离SDK发现4工具并导入全部包内模块，检查来源必须是解压目录，负向缺模块测试仍拒绝回退源码。`verified-*`包含已验ZIP/checksums并保留14天，不自动Release或部署，Actions原固定SHA不变。纯根目录/docs下Markdown只查文档，不获得源码发布资格；源码上传须同main提交及核心测试/包验证/ci-gate/publish-gate成功，受控手动同HEAD核心验证可用于文档HEAD发版，不做空提交或调用真实模型/QQ。

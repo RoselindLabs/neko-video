@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import os
 import re
 from pathlib import Path
 
@@ -72,6 +73,18 @@ class NekoVideoPlugin(MaiBotPlugin):
         self.ready = False
         self.analyzer = None
         self.references = VideoContext()
+        # The 1.4.5 registry rejects the *entire* component batch if it contains
+        # an unknown hook. Use the Runner's host version, never request kwargs.
+        version = re.fullmatch(
+            r"(\d{1,3})\.(\d{1,3})\.(\d{1,3})", os.getenv("MAIBOT_HOST_VERSION", "")
+        )
+        self.history_supported = bool(version and tuple(map(int, version.groups())) >= (1, 4, 6))
+
+    def get_components(self):
+        components = super().get_components()
+        if self.history_supported:
+            return components
+        return [c for c in components if c["name"] != "neko_video_prepare_history"]
 
     async def on_load(self):
         async with self.lifecycle:
@@ -190,7 +203,7 @@ class NekoVideoPlugin(MaiBotPlugin):
             self.references.record(message, render(info, injected=True), info["platform"])
         return {"action": "continue"}
 
-    def _reference_context(self, **kwargs):
+    def _reference_context(self, target_only, kwargs):
         if not self.enabled():
             self.references.clear()
         items = self.references.inject(
@@ -200,6 +213,7 @@ class NekoVideoPlugin(MaiBotPlugin):
             tool_definitions=kwargs.get("tool_definitions"),
             item_schema_version=kwargs.get("item_schema_version"),
             reply_message_id=kwargs.get("reply_message_id", ""),
+            target_only=target_only,
         )
         return (
             {"action": "continue", "modified_kwargs": {**kwargs, "items": items}}
@@ -217,7 +231,7 @@ class NekoVideoPlugin(MaiBotPlugin):
         error_policy=ErrorPolicy.SKIP,
     )
     async def planner_reference(self, **kwargs):
-        return self._reference_context(**kwargs)
+        return self._reference_context(False, kwargs)
 
     @HookHandler(
         "maisaka.replyer.before_model_request",
@@ -229,7 +243,31 @@ class NekoVideoPlugin(MaiBotPlugin):
         error_policy=ErrorPolicy.SKIP,
     )
     async def replyer_reference(self, **kwargs):
-        return self._reference_context(**kwargs)
+        return self._reference_context(self.history_supported, kwargs)
+
+    @HookHandler(
+        "maisaka.replyer.prepare_history",
+        name="neko_video_prepare_history",
+        description="按本轮历史来源提供视频平台文字参考",
+        mode=HookMode.BLOCKING,
+        order=HookOrder.NORMAL,
+        timeout_ms=2000,
+        error_policy=ErrorPolicy.SKIP,
+    )
+    async def prepare_history(self, **kwargs):
+        if not self.enabled():
+            self.references.clear()
+        references = self.references.history(
+            self.config.parse,
+            schema_version=kwargs.get("schema_version"),
+            session_id=kwargs.get("session_id"),
+            reply_message_id=kwargs.get("reply_message_id"),
+            entries=kwargs.get("entries"),
+        )
+        return {
+            "action": "continue",
+            "custom_result": {"schema_version": 1, "references": references},
+        }
 
     async def _summary_tool(self, link, expected):
         if not self.enabled():
