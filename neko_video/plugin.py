@@ -23,9 +23,7 @@ from .context import VideoContext
 
 
 CONTEXT_CONTRACT = "neko.tools.context.v1"
-CONTEXT_ERROR = (
-    "当前会话可信身份缺失或不一致；本次未提交，请管理员核查当前会话与Host契约，不要编造会话ID。"
-)
+CONTEXT_ERROR = "无法核实当前聊天，本次未提交。请管理员核对会话。"
 
 
 def tool_context(kwargs):
@@ -377,13 +375,13 @@ class NekoVideoPlugin(MaiBotPlugin):
             ToolParameterInfo(
                 name="media_id",
                 param_type=ToolParamType.STRING,
-                description="open返回的本聊天视频media_id或实况motion_id，非封面；不接受URL/路径；未知请求禁止换编号重做",
+                description="用 open 返回的本聊天视频 media_id 或实况 motion_id，不接受URL/路径或封面编号。",
                 required=True,
             ),
             ToolParameterInfo(
                 name="offset",
                 param_type=ToolParamType.INTEGER,
-                description="默认0；续读填正文给出的offset，仅取成功缓存，不重调模型",
+                description="默认 0；续读用原编号和结果给出的 offset，只读缓存。",
                 required=False,
                 default=0,
             ),
@@ -527,7 +525,7 @@ class NekoVideoPlugin(MaiBotPlugin):
         if message is None:
             return {
                 "success": False,
-                "content": "当前聊天未查到这条消息，请核对视频消息ID和目标聊天；不要反复重发视频。",
+                "content": "本聊天未查到这条消息。请核对消息 ID 和目标聊天。",
             }
         try:
             self._check_qq_message(context, message)
@@ -540,7 +538,7 @@ class NekoVideoPlugin(MaiBotPlugin):
                 f"已登记聊天视频「{record['name']}」，media_id={record['media_id']}；尚未分析或发送。\n"
                 f'分析：neko_video_analyze(media_id="{record["media_id"]}")。\n'
                 "发QQ：neko_video_send(media_id=同一编号)，无需先分析。\n"
-                "编号限本聊天10分钟；未知分析/投递不随过期解除，禁止重试、重开或换编号。"
+                "编号限本聊天，有效期 10 分钟。"
             ),
             **record,
         }
@@ -555,7 +553,7 @@ class NekoVideoPlugin(MaiBotPlugin):
             ToolParameterInfo(
                 name="media_id",
                 param_type=ToolParamType.STRING,
-                description="open返回的本聊天media_id或实况motion_id，非图片序号/消息ID；投递未知禁止重开、换编号或等待后重发",
+                description="用 open 返回的本聊天 media_id 或实况 motion_id，不填图片序号或消息 ID。",
                 required=True,
             )
         ],
@@ -603,7 +601,7 @@ class NekoVideoPlugin(MaiBotPlugin):
         except Exception:
             return {
                 "success": False,
-                "content": "当前QQ会话或登录账号未核实；本次未发送，请管理员核查当前会话，不要编造ID。",
+                "content": "无法核实当前 QQ 会话或登录账号，本次未发送。",
             }
         return await self.media.send(media_id, context["session_id"])
 

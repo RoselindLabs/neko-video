@@ -225,7 +225,7 @@ class MediaService:
                     )
                     # Analysis and sending share a content identity, not an opaque QQ hash.
                     if asset.digest and digest != asset.digest:
-                        raise MediaError("视频内容与已分析来源哈希不符，不以新内容替代。")
+                        raise MediaError("视频内容与已分析的版本不同。")
                     asset.digest = digest
                     if not self.enabled() or (
                         asset.source == "douyin" and not self.settings.parse.enable_douyin
@@ -239,17 +239,15 @@ class MediaService:
                             "admit", identity, identity, admission_asset=asset
                         )
                     except Exception as exc:
-                        raise MediaError("本地发送账本准入失败，请管理员核查容量及状态。") from exc
+                        raise MediaError("无法保存发送记录，请管理员检查。") from exc
                     # A new or existing unresolved row blocks this handle before any RPC.
                     asset.state = "unknown"
                     if not admitted:
-                        raise MediaError(
-                            "同一聊天与内容已有未决投递；换编号、等待或重载均不会解除，禁止自动重发。"
-                        )
+                        raise MediaError("此媒体在本聊天已有一次发送结果未确认。请勿补发。")
                     if not self.enabled() or (
                         asset.source == "douyin" and not self.settings.parse.enable_douyin
                     ):
-                        raise MediaError("准入后媒体来源已撤权；保留发送账本记录，禁止自动重发。")
+                        raise MediaError("媒体授权已变更。发送记录已保留，请勿补发。")
                     if asset.kind == "image":
                         encoded = base64.b64encode(raw).decode("ascii")
                         handed_off = True
@@ -294,11 +292,11 @@ class MediaService:
                 else:
                     reason = "媒体准备失败，请核查来源或本地缓存。"
                 if asset.state == "unknown" and not isinstance(exc, MediaError):
-                    reason += "发送账本尚需核查，禁止自动重发。"
+                    reason += "请先核对发送记录，勿补发。"
                 return {
                     "success": False,
                     "status": "unavailable",
-                    "content": "本次未发送；" + reason,
+                    "content": "本次未发送。" + reason,
                 }
         finally:
             if asset.state == "busy":
@@ -309,11 +307,11 @@ class MediaService:
             return {
                 "success": False,
                 "status": "delivery_unconfirmed",
-                "content": "已尝试投递但未确认；禁止重试、重开、换编号或等待后重发，请管理员核查。",
+                "content": "发送结果未确认。请勿补发。",
             }
-        content = "平台已确认发送请求；未核实收件人显示。"
+        content = "平台已确认发送请求。"
         if not settled:
-            content += "\n本地发送账本未确认结清；禁止自动重发，请管理员核查。"
+            content += "\n发送记录更新未确认。请勿补发。"
         return {"success": True, "status": "sent", "content": content}
 
 

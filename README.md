@@ -2,6 +2,10 @@
 
 暂缓方案：[Gemini原生视频理解计划](PLAN_GEMINI_VIDEO.md)（仅留档，未实施；当前仍使用抽帧＋ASR）。
 
+## 1.7.6：简化工具提示
+
+预览说明编号和用途，分析说明看到的范围，发送说明是否取得回执。结果未确认时提示「请勿重做」或「请勿补发」：原请求可能已被处理，换编号也不会解除防重。
+
 ## 1.7.5：区分取源、分析和发送结果
 
 - 分享文字优先认实际的视频链接；附带的 BV／av 编号不会把抖音链接变成 B 站视频。单独的抖音编号须显式查询。
@@ -242,7 +246,7 @@ python scripts/test_strict.py
 ruff check .
 ruff format --check .
 python scripts/build_release.py
-python scripts/verify_release.py dist/neko-video-1.7.5.zip
+python scripts/verify_release.py dist/neko-video-1.7.6.zip
 ```
 
 日常源码CI用Ubuntu 24.04 / Python 3.14.4 / SDK 2.23.0生产组合与Windows最低Python 3.12 / SDK 2.12.0两组；v标签、手动full及有源码变化的夜间验证保留生产组合及原8组完整兼容矩阵，Linux兼容组跟随 `ubuntu-latest`。

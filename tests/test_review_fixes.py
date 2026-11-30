@@ -250,7 +250,7 @@ class PersistentDelivery(unittest.IsolatedAsyncioTestCase):
         path.write_bytes(b"changed")
         with patch.object(self.service.spool, "download", AsyncMock(return_value=path)):
             result = await self.service.send(handle, "s")
-        self.assertIn("哈希不符", result["content"])
+        self.assertIn("与已分析的版本不同", result["content"])
         self.assertEqual(path.read_bytes(), b"changed")
         self.ctx.call_capability.assert_not_awaited()
         self.assertIn("抖音来源已禁用", (await self.service.send(self.handle(), "s"))["content"])

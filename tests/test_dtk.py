@@ -103,8 +103,8 @@ class DTKTests(unittest.IsolatedAsyncioTestCase):
                 await self.run_resolver(handler)
             self.assertNotIn(KEY, str(error.exception))
             if reply.status_code == 202:
-                self.assertIn("核查原请求", str(error.exception))
-                self.assertIn("重新open或换源", str(error.exception))
+                self.assertIn("结果未确认", str(error.exception))
+                self.assertIn("请勿重复提交", str(error.exception))
             self.assertEqual(len(calls), 1)
 
     async def test_terminal_poll_and_wrong_task_fail_without_new_post(self):
@@ -127,9 +127,8 @@ class DTKTests(unittest.IsolatedAsyncioTestCase):
                 await self.run_resolver(handler)
             self.assertEqual(calls, ["POST", "GET"])
             if result.status_code == 200 and result.json()["data"].get("task_id") == "other":
-                self.assertIn("已提交任务的响应不匹配", str(error.exception))
-                self.assertIn("核查原任务", str(error.exception))
-                self.assertIn("重新open或换源", str(error.exception))
+                self.assertIn("返回的任务不匹配", str(error.exception))
+                self.assertIn("请勿重复提交", str(error.exception))
 
     async def test_poll_limit_deadline_and_cancellation(self):
         calls = []

@@ -172,7 +172,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(result["status"], "unavailable")
         self.assertIn("本次未发送", result["content"])
-        self.assertIn("已有未决投递", result["content"])
+        self.assertIn("已有一次发送结果未确认", result["content"])
         self.service.context.call_capability.assert_awaited_once()
         self.assertEqual(list(reopened.spool.directory.iterdir()), [original])
         self.assertEqual(original.read_bytes(), VIDEO_SAMPLE)
@@ -182,7 +182,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
         with patch("neko_video.video_spool.download_chunks", video_chunks):
             result = await self.service.send(key, "chat")
         self.assertEqual(result["status"], "unavailable")
-        self.assertIn("哈希不符", result["content"])
+        self.assertIn("与已分析的版本不同", result["content"])
         self.assertIn("本次未发送", result["content"])
         self.assertFalse(list(self.service.spool.directory.iterdir()))
         self.assertEqual(self.service.assets.items[key].state, "ready")
@@ -205,14 +205,14 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             result = await self.service.send(key, "chat")
         self.assertEqual(result["status"], "unavailable")
         self.assertIn("本次未发送", result["content"])
-        self.assertIn("撤权", result["content"])
+        self.assertIn("授权已变更", result["content"])
         self.assertFalse(list(self.service.spool.directory.iterdir()))
         self.assertEqual(self.service.assets.items[key].state, "unknown")
 
         self.service.settings.parse.enable_douyin = True
         with patch("neko_video.video_spool.download_chunks", video_chunks):
             blocked = await self.service.send(self.video_handle(), "chat")
-        self.assertIn("已有未决投递", blocked["content"])
+        self.assertIn("已有一次发送结果未确认", blocked["content"])
         self.service.context.call_capability.assert_not_awaited()
         self.assertFalse(list(self.service.spool.directory.iterdir()))
 
@@ -229,7 +229,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             result = await self.service.send(key, "chat")
         self.assertEqual(result["status"], "unavailable")
         self.assertIn("本次未发送", result["content"])
-        self.assertIn("发送账本准入失败", result["content"])
+        self.assertIn("无法保存发送记录", result["content"])
         self.assertNotIn("模型", result["content"])
         self.assertEqual(self.service.assets.items[key].state, "ready")
         self.assertFalse(list(self.service.spool.directory.iterdir()))
@@ -338,7 +338,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(sent["success"])
         self.assertEqual(sent["status"], "sent")
         self.assertIn("平台已确认发送请求", sent["content"])
-        self.assertIn("本地发送账本未确认结清", sent["content"])
+        self.assertIn("发送记录更新未确认", sent["content"])
         self.assertNotIn("synthetic DB error", sent["content"])
         self.assertEqual(self.service.assets.items[key].state, "sent")
         self.assertFalse((await self.service.send(key, "chat"))["success"])
@@ -349,7 +349,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(reopened.close)
         with patch("neko_video.video_spool.download_chunks", video_chunks):
             blocked = await reopened.send(self.video_handle(service=reopened), "chat")
-        self.assertIn("已有未决投递", blocked["content"])
+        self.assertIn("已有一次发送结果未确认", blocked["content"])
         self.service.context.call_capability.assert_awaited_once()
         self.assertEqual(list(reopened.spool.directory.iterdir()), [original])
 
@@ -372,7 +372,7 @@ class Delivery(unittest.IsolatedAsyncioTestCase):
             result = await self.service.send(key, "chat")
         self.assertTrue(result["success"])
         self.assertEqual(result["status"], "sent")
-        self.assertIn("本地发送账本未确认结清", result["content"])
+        self.assertIn("发送记录更新未确认", result["content"])
         self.assertEqual(self.service.assets.items[key].state, "sent")
 
     async def test_preview_registers_hash_and_motion_handles(self):

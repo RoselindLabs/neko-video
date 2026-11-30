@@ -151,7 +151,7 @@ class AnalysisStore:
             if self.unknown(con, attempt or key, now):
                 return False
             if con.execute("SELECT COUNT(*) FROM analysis").fetchone()[0] >= 128:
-                raise MediaError("视频分析尝试记录已满，未提交模型请求")
+                raise MediaError("分析记录已满，请管理员检查")
             inserted = (
                 con.execute(
                     "INSERT OR IGNORE INTO analysis VALUES (?,?,?,?)", (key, now, "unknown", "")

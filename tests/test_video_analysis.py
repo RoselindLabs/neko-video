@@ -231,10 +231,10 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.read(self.key, "a", include_audio=True)
         self.assertFalse(result["success"])
         self.assertIn("媒体编号已失效", result["content"])
-        self.assertIn("分析结果未知", result["content"])
-        self.assertIn("禁止重试", result["content"])
+        self.assertIn("结果未确认", result["content"])
+        self.assertIn("请勿重做", result["content"])
         self.assertNotIn("未提交", result["content"])
-        self.assertNotIn("可重新open", result["content"])
+        self.assertNotIn("可重新打开", result["content"])
         self.assertNotIn("withheld synthetic transcript", result["content"])
         self.assertEqual(
             await self.service.db("get", *next(iter(self.service.handles.values()))),
@@ -340,8 +340,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.generate.side_effect = TimeoutError("private supplier detail")
         result = await self.service.read(self.key, "a")
         self.assertFalse(result["success"])
-        self.assertIn("已发起模型调用，分析结果未知", result["content"])
-        self.assertIn("禁止重试", result["content"])
+        self.assertIn("已发起模型请求，结果未确认", result["content"])
+        self.assertIn("请勿重做", result["content"])
         again = await self.service.read(self.key, "a")
         self.assertFalse(again["success"])
         self.service.handles.clear()
@@ -453,8 +453,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             result = await self.service.read(self.key, "a", include_audio=True)
         self.assertFalse(result["success"])
         self.assertIn("本次未提交模型请求", result["content"])
-        self.assertIn("已保留未决分析记录", result["content"])
-        self.assertIn("禁止重试", result["content"])
+        self.assertIn("已保留本次分析记录", result["content"])
+        self.assertIn("请勿重做", result["content"])
         self.assertEqual(
             await real_db("get", *next(iter(self.service.handles.values()))), {"state": "unknown"}
         )
@@ -474,8 +474,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             result = await self.service.read(self.key, "a", include_audio=True)
         self.assertFalse(result["success"])
         self.assertIn("本次未提交模型请求", result["content"])
-        self.assertIn("分析准入记录状态未确认", result["content"])
-        self.assertIn("禁止重试", result["content"])
+        self.assertIn("分析记录未确认", result["content"])
+        self.assertIn("请勿重做", result["content"])
         self.assertEqual(
             await real_db("get", *next(iter(self.service.handles.values()))), {"state": "unknown"}
         )
@@ -582,8 +582,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
             async with self.service.slot:
                 result = await self.service.read(self.key, "a", include_audio=True)
         self.assertFalse(result["success"])
-        self.assertIn("超时；本次未提交模型请求", result["content"])
-        self.assertNotIn("未知", result["content"])
+        self.assertIn("超时。本次未提交模型请求", result["content"])
+        self.assertNotIn("结果未确认", result["content"])
         self.fetcher.assert_not_awaited()
         self.transcribe.assert_not_awaited()
         self.generate.assert_not_awaited()
@@ -595,8 +595,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         failure = await self.service.read(self.key, "a", include_audio=True)
         for result, reason in ((timeout, "超时"), (failure, "处理失败")):
             self.assertFalse(result["success"])
-            self.assertIn(f"{reason}；本次未提交模型请求", result["content"])
-            self.assertNotIn("未知", result["content"])
+            self.assertIn(f"{reason}。本次未提交模型请求", result["content"])
+            self.assertNotIn("结果未确认", result["content"])
             self.assertNotIn("detail", result["content"])
         self.assertIsNone(await self.service.db("get", *next(iter(self.service.handles.values()))))
         self.transcribe.assert_not_awaited()
@@ -619,7 +619,7 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.read(self.key, "a")
         self.assertFalse(result["success"])
         self.assertNotIn("private stale answer", str(result))
-        self.assertIn("已发起模型调用，分析结果未知", result["content"])
+        self.assertIn("已发起模型请求，结果未确认", result["content"])
         self.assertNotIn("未提交", result["content"])
 
     async def test_expiry_after_cache_commit_withholds_body_without_claiming_unknown(self):
@@ -634,9 +634,9 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.service, "db", side_effect=db):
             result = await self.service.read(self.key, "a")
         self.assertFalse(result["success"])
-        self.assertIn("分析已完成并写入缓存，本次未返回正文", result["content"])
-        self.assertNotIn("未知", result["content"])
-        self.assertNotIn("可重新open", result["content"])
+        self.assertIn("分析已保存，本次未返回正文", result["content"])
+        self.assertNotIn("结果未确认", result["content"])
+        self.assertNotIn("可重新打开", result["content"])
         value = await real_db("get", *next(iter(self.service.handles.values())))
         self.assertEqual(value["state"], "complete")
         self.generate.assert_awaited_once()

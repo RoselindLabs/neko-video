@@ -43,7 +43,7 @@ class MediaAssets:
     def claim(self, scope, key):
         asset = self.peek(scope, key)
         if asset.state != "ready":
-            raise ValueError("该媒体已发送、处理中或投递未确认，不自动重发")
+            raise ValueError("此媒体正在发送、已发送或发送未确认。请勿补发。")
         asset.state = "busy"
         return asset
 
@@ -52,6 +52,6 @@ class MediaAssets:
         asset = self.items.get(key)
         if asset is None or asset.scope != scope or asset.expires <= self.clock():
             raise MediaError(
-                "媒体编号已失效或不属于当前聊天；本次未提交模型或发送。核对目标聊天，可重新open取得编号；如已有unknown，不得据此重做分析或重发，原防重仍生效"
+                "媒体编号已失效或不属于本聊天。本次未提交。若没有未确认的任务，可重新打开取得编号。"
             )
         return asset

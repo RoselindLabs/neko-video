@@ -157,7 +157,7 @@ async def verify_tool_context(directory):
                     analyzed = await bot.analyze(
                         **payload("neko_video_analyze", media_id=key, offset=6000)
                     )
-                    assert not analyzed["success"] and "未决分析" in analyzed["content"], analyzed
+                    assert not analyzed["success"] and "请勿重做" in analyzed["content"], analyzed
                     for name, handler, business in (
                         ("neko_video_open", bot.open, {"link": "7123456789012345678"}),
                         ("neko_video_analyze", bot.analyze, {"media_id": key}),
