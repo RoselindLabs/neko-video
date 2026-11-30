@@ -206,6 +206,10 @@ class PersistentDelivery(unittest.IsolatedAsyncioTestCase):
     async def test_cancel_after_sqlite_commit_waits_and_never_sends_or_reopens(self):
         entered, release = Event(), Event()
         original = DeliveryStore.admit
+        handle = self.handle(kind="video")
+
+        async def chunks(*args):
+            yield b"\0\0\0\x18ftypisom\0\0\0\0"
 
         def blocked(store, *args):
             answer = original(store, *args)
@@ -214,11 +218,15 @@ class PersistentDelivery(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("synthetic test barrier timeout")
             return answer
 
-        with patch("neko_video.media_service.download_image", AsyncMock(return_value=self.raw)):
+        with patch("neko_video.video_spool.download_chunks", chunks):
             with patch.object(DeliveryStore, "admit", blocked):
-                task = asyncio.create_task(self.service.send(self.handle(), "s"))
+                task = asyncio.create_task(self.service.send(handle, "s"))
                 try:
                     self.assertTrue(await asyncio.to_thread(entered.wait, 3))
+                    self.assertEqual(len(list(self.service.spool.directory.glob("*.mp4"))), 1)
+                    task.cancel()
+                    await asyncio.sleep(0)
+                    # A second cancellation must not release the DB wait early.
                     task.cancel()
                     await asyncio.sleep(0)
                     self.assertFalse(task.done())
@@ -226,9 +234,12 @@ class PersistentDelivery(unittest.IsolatedAsyncioTestCase):
                     release.set()
                 with self.assertRaises(asyncio.CancelledError):
                     await task
+            self.assertEqual(self.service.assets.items[handle].state, "unknown")
+            self.assertFalse(list(self.service.spool.directory.iterdir()))
             newer = self.make_service()
-            self.assertFalse((await newer.send(self.handle(newer), "s"))["success"])
-        self.ctx.send.image.assert_not_awaited()
+            self.assertFalse((await newer.send(self.handle(newer, kind="video"), "s"))["success"])
+            self.assertFalse(list(newer.spool.directory.iterdir()))
+        self.ctx.call_capability.assert_not_awaited()
 
     async def test_video_analysis_hash_and_douyin_revocation(self):
         self.cfg.parse.enable_douyin = False
@@ -240,6 +251,7 @@ class PersistentDelivery(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.service.spool, "download", AsyncMock(return_value=path)):
             result = await self.service.send(handle, "s")
         self.assertIn("哈希不符", result["content"])
+        self.assertEqual(path.read_bytes(), b"changed")
         self.ctx.call_capability.assert_not_awaited()
         self.assertIn("抖音来源已禁用", (await self.service.send(self.handle(), "s"))["content"])
         self.cfg.analysis.enabled = True

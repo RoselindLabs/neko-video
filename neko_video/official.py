@@ -9,7 +9,7 @@ from bilibili_api.video import Video
 
 from .bilibili_text import fetch_subtitle, read_failure
 from .cache import TTLCache
-from .media import share_target, MediaError
+from .media import ALLOWED_SHARE_HOSTS, MediaError, media_url, share_target
 from .parsers import basic_douyin, chapter_douyin, generation_douyin, stream_douyin
 from .transport import request_bytes, request_json, ProviderError, UA, IOS_UA
 
@@ -22,6 +22,30 @@ BILI_HOSTS = {
     "www.bilibili.com",
     "m.bilibili.com",
 }
+SHARE_LINK = re.compile(r'https?://[^\s<>"“”]+')
+BILI_TEXT_ID = re.compile(r"\b(BV[0-9A-Za-z]{10}|av[0-9]{6,16})\b", re.I)
+BILI_VIDEO_PATH = re.compile(r"/video/(BV[0-9A-Za-z]{10}|av[0-9]{1,16})(?:/|$)", re.I)
+REDIRECT_STATUSES = {301, 302, 303, 307, 308}
+AMBIGUOUS_SHARE = "检测到多个视频链接或编号，请只提供要查询的一个。"
+
+
+def _bilibili_id(value):
+    if value[:2].upper() == "BV":
+        return "bvid", "BV" + value[2:]
+    return "aid", int(value[2:])
+
+
+def _official_link(url):
+    if not media_url(url):
+        return None
+    parsed = urlsplit(url)
+    if parsed.hostname in BILI_HOSTS:
+        match = BILI_VIDEO_PATH.search(parsed.path)
+        return "bilibili", _bilibili_id(match[1]) if match else None
+    if parsed.hostname in ALLOWED_SHARE_HOSTS:
+        vid, _ = share_target(url)
+        return "douyin", ("douyin", vid) if vid else None
+    return None
 
 
 class OfficialVideoService:
@@ -33,76 +57,51 @@ class OfficialVideoService:
     async def resolve(self, text, expected=None):
         if not isinstance(text, str) or len(text) > 10000:
             return None
-        # A bare ID is useful for an explicit tool but is never auto-detected as Douyin.
-        if expected == "douyin" and re.fullmatch(r"\d{19}", text.strip()):
-            return "douyin", text.strip()
-        match = re.search(r"\b(BV[0-9A-Za-z]{10}|av\d{6,})\b", text, re.I)
-        if match and expected != "douyin":
-            token = match[1]
-            return ("bvid", token) if token.upper().startswith("BV") else ("aid", int(token[2:]))
-        for url in re.findall(r'https?://[^\s<>"“”]+', text):
-            url = url.rstrip("，。！!）)；;、")
-            p = urlsplit(url)
-            if (
-                p.hostname in BILI_HOSTS
-                and p.port in {None, 80, 443}
-                and p.username is None
-                and p.password is None
-                and expected != "douyin"
-            ):
-                for _ in range(4):
-                    # Parse only after the host/URL boundary above. Direct IDs need no GET.
-                    match = re.search(r"/video/(BV[0-9A-Za-z]{10}|av\d+)", url, re.I)
-                    if match:
-                        value = match[1]
-                        return (
-                            ("bvid", value)
-                            if value.upper().startswith("BV")
-                            else ("aid", int(value[2:]))
-                        )
-                    async with self.client.stream(
-                        "GET", url, follow_redirects=False, headers={"Cookie": ""}
-                    ) as response:
-                        status = response.status_code
-                        location = response.headers.get("location", "")
-                    if status not in {301, 302, 303, 307, 308}:
-                        break
-                    url = urljoin(url, location)
-                    p = urlsplit(url)
-                    if (
-                        p.scheme not in {"http", "https"}
-                        or p.hostname not in BILI_HOSTS
-                        or p.port not in {None, 80, 443}
-                        or p.username is not None
-                        or p.password is not None
-                    ):
-                        break
-        if expected != "bilibili":
-            try:
-                vid, url = share_target(text)
-                if vid:
-                    return "douyin", vid
-                for _ in range(4):
-                    async with self.client.stream(
-                        "GET", url, follow_redirects=False, headers={"Cookie": ""}
-                    ) as response:
-                        status = response.status_code
-                        candidate = (
-                            urljoin(url, response.headers.get("location", ""))
-                            if status in {301, 302, 303, 307, 308}
-                            else str(response.url)
-                        )
-                    vid, url = share_target(candidate)
-                    if vid:
-                        return "douyin", vid
-                    p = urlsplit(url)
-                    match = re.search(r"(?:^|&)modal_id=(\d{19})(?:&|$)", p.query)
-                    if match:
-                        return "douyin", match[1]
-                    if status not in {301, 302, 303, 307, 308}:
-                        break
-            except MediaError:
-                pass
+        # Pick an identifiable link before considering any ID in its caption.
+        # Repeated links to the same known video only count once.
+        links = {}
+        for raw in SHARE_LINK.findall(text):
+            url = raw.rstrip("，。！!）)；;、")
+            if target := _official_link(url):
+                platform, identity = target
+                links.setdefault(identity or (platform, url), (platform, identity, url))
+        if len(links) > 1:
+            raise MediaError(AMBIGUOUS_SHARE)
+        if links:
+            platform, identity, url = next(iter(links.values()))
+            if expected is not None and expected != platform:
+                return None
+            return identity or await self._resolve_share(url, platform)
+
+        # A standalone Douyin numeric ID belongs to explicit requests only.
+        if expected == "douyin":
+            value = text.strip()
+            return ("douyin", value) if re.fullmatch(r"\d{19}", value) else None
+        ids = {_bilibili_id(value) for value in BILI_TEXT_ID.findall(SHARE_LINK.sub(" ", text))}
+        if len(ids) > 1:
+            raise MediaError(AMBIGUOUS_SHARE)
+        return next(iter(ids), None)
+
+    async def _resolve_share(self, url, platform):
+        for _ in range(4):
+            async with self.client.stream(
+                "GET", url, follow_redirects=False, headers={"Cookie": ""}
+            ) as response:
+                redirects = response.status_code in REDIRECT_STATUSES
+                location = response.headers.get("location", "")
+                response_url = str(response.url)
+            url = urljoin(url, location) if redirects else response_url
+            target = _official_link(url)
+            if target is None or target[0] != platform:
+                break
+            if target[1] is not None:
+                return target[1]
+            if platform == "douyin":
+                match = re.search(r"(?:^|&)modal_id=(\d{19})(?:&|$)", urlsplit(url).query)
+                if match:
+                    return "douyin", match[1]
+            if not redirects:
+                break
         return None
 
     async def summary(self, text, expected=None):

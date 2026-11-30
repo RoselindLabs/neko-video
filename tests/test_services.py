@@ -11,6 +11,7 @@ import httpx
 
 from neko_video.cache import TTLCache
 from neko_video.credentials import CredentialService
+from neko_video.media import MediaError
 from neko_video.official import OfficialVideoService
 from neko_video.parsers import basic_douyin, chapter_douyin, generation_douyin, stream_douyin
 from neko_video.presentation import render
@@ -165,7 +166,9 @@ class AsyncServices(unittest.IsolatedAsyncioTestCase):
 
             async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
                 service = OfficialVideoService(SimpleNamespace(), None, client)
-                self.assertEqual(await service.resolve(source), expected)
+                self.assertEqual(
+                    await service.resolve(f"对比 BV1111111111，看看 {source}"), expected
+                )
             self.assertTrue(bodies)
             self.assertTrue(all(body.closed and body.reads == 0 for body in bodies))
 
@@ -199,7 +202,7 @@ class AsyncServices(unittest.IsolatedAsyncioTestCase):
                 transport=httpx.MockTransport(lambda r: httpx.Response(200, stream=body))
             ) as client:
                 service = OfficialVideoService(SimpleNamespace(), None, client)
-                self.assertIsNone(await service.resolve(source))
+                self.assertIsNone(await service.resolve(f"对比 BV1111111111，看看 {source}"))
             self.assertTrue(body.closed)
             self.assertEqual(body.reads, 0)
         async with httpx.AsyncClient(
@@ -214,6 +217,47 @@ class AsyncServices(unittest.IsolatedAsyncioTestCase):
                 await service.resolve("https://www.bilibili.com/video/BV1234567890"),
                 ("bvid", "BV1234567890"),
             )
+
+    async def test_supported_direct_links_take_priority_and_keep_bili_p1_identity(self):
+        get = AsyncMock(side_effect=AssertionError("direct targets must not use GET"))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(get)) as client:
+            service = OfficialVideoService(SimpleNamespace(), None, client)
+            cases = (
+                (
+                    "对比 BV1234567890 https://www.douyin.com/video/7123456789012345678",
+                    ("douyin", "7123456789012345678"),
+                ),
+                (
+                    "对比 av123456 https://www.bilibili.com/video/BV17x411w7KC?p=2",
+                    ("bvid", "BV17x411w7KC"),
+                ),
+                ("看看 av170001", ("aid", 170001)),
+                (
+                    "https://www.bilibili.com/video/av170001?p=2 "
+                    "https://m.bilibili.com/video/av170001/?from=test",
+                    ("aid", 170001),
+                ),
+            )
+            for text, expected in cases:
+                with self.subTest(text=text):
+                    self.assertEqual(await service.resolve(text), expected)
+        get.assert_not_awaited()
+
+    async def test_ambiguous_links_or_bare_bili_ids_fail_before_lookup(self):
+        get = AsyncMock(side_effect=AssertionError("ambiguous targets must not use GET"))
+        async with httpx.AsyncClient(transport=httpx.MockTransport(get)) as client:
+            service = OfficialVideoService(SimpleNamespace(), None, client)
+            for text in (
+                "https://v.douyin.com/fixture https://b23.tv/other",
+                "https://www.douyin.com/video/7123456789012345678 https://v.douyin.com/other",
+                "BV1234567890 av170001",
+            ):
+                with (
+                    self.subTest(text=text),
+                    self.assertRaisesRegex(MediaError, "多个视频链接或编号"),
+                ):
+                    await service.resolve(text)
+        get.assert_not_awaited()
 
     async def test_share_header_wait_obeys_cancellation_deadline(self):
         async def handler(request):

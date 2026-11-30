@@ -13,6 +13,7 @@ from maibot_sdk.types import ErrorPolicy, HookMode, HookOrder, ToolParameterInfo
 from .config import Config
 from .chat_media import ChatMediaError, ChatMediaService
 from .credentials import CredentialService
+from .media import MediaError
 from .media_service import MediaService
 from .official import OfficialVideoService
 from .presentation import render
@@ -143,7 +144,11 @@ class NekoVideoPlugin(MaiBotPlugin):
 
     async def _visual_generate(self, prompt):
         return await self.ctx.llm.generate(
-            prompt, task_name="vlm", max_tokens=2500, temperature=0.2
+            prompt,
+            task_name="vlm",
+            max_tokens=2500,
+            temperature=0.2,
+            rpc_timeout_ms=self.config.analysis.model_timeout_seconds * 1000,
         )
 
     async def _transcribe_audio(self, audio_base64):
@@ -276,6 +281,8 @@ class NekoVideoPlugin(MaiBotPlugin):
             info = await self._summary(link, expected)
             if info:
                 return {"success": True, "content": render(info)}
+        except MediaError as exc:
+            return {"success": False, "content": str(exc)}
         except Exception:
             pass
         return {"success": False, "content": "本次未取得平台文字资料。"}

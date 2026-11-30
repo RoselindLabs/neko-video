@@ -5,9 +5,10 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, patch
 
 from maibot_sdk.components import collect_components
+from maibot_sdk.context import PluginContext
 
 from neko_video.config import Config
 from neko_video.plugin import NekoVideoPlugin
@@ -158,13 +159,23 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse((await self.plugin.read(**options))["success"])
 
     async def test_vlm_adapter_routes_one_bounded_call_without_changing_model(self):
-        self.plugin.ctx.llm = SimpleNamespace(generate=AsyncMock(return_value={"content": "fake"}))
-        result = await self.plugin._visual_generate([{"role": "user", "content": "fake prompt"}])
-        self.assertEqual(result["content"], "fake")
-        args = self.plugin.ctx.llm.generate.call_args.kwargs
+        rpc = AsyncMock(return_value={"success": True, "response": "synthetic"})
+        self.plugin.ctx = PluginContext("neko.video", rpc_call=rpc)
+        self.plugin.config.analysis.model_timeout_seconds = 42
+        prompt = [{"role": "user", "content": "synthetic prompt"}]
+        result = await self.plugin._visual_generate(prompt)
+        self.assertEqual(result["response"], "synthetic")
+        rpc.assert_awaited_once()
+        method, plugin_id, payload = rpc.await_args.args
+        self.assertEqual(
+            (method, plugin_id, payload["capability"]), ("cap.call", "neko.video", "llm.generate")
+        )
+        args = payload["args"]
+        self.assertEqual(args["prompt"], prompt)
         self.assertEqual(args["task_name"], "vlm")
         self.assertEqual(args["max_tokens"], 2500)
-        self.assertNotIn("model_name", args)
+        self.assertEqual(args["rpc_timeout_ms"], 42000)
+        self.assertFalse(args.get("model") or args.get("model_name"))
 
     async def test_asr_adapter_uses_existing_host_voice_route_without_credentials(self):
         self.assertTrue(self.plugin.config.asr.enabled)
@@ -202,11 +213,41 @@ class AdapterTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unified_info_auto_identifies_platform_and_keeps_auto_injection_separate(self):
         self.plugin.config.plugin.enabled = True
-        self.plugin._summary_tool = AsyncMock(return_value={"success": True})
-        await self.plugin.info("BV1234567890")
-        self.plugin._summary_tool.assert_awaited_with("BV1234567890", None)
-        await self.plugin.info("1234567890123456789")
-        self.plugin._summary_tool.assert_awaited_with("1234567890123456789", "douyin")
+        official = self.plugin.official
+        bare_id = "1234567890123456789"
+        message = {"session_id": "chat", "message_id": "42", "processed_plain_text": bare_id}
+        with (
+            patch.object(official, "_bilibili", return_value={"platform": "bilibili"}) as bili,
+            patch.object(official, "_douyin", return_value={"platform": "douyin"}) as douyin,
+            patch.object(
+                official.client, "stream", side_effect=AssertionError("unexpected GET")
+            ) as stream,
+        ):
+            await self.plugin.inject(message=message)
+            self.assertFalse(self.plugin.references.records)
+            douyin.assert_not_awaited()
+
+            self.assertTrue((await self.plugin.info("BV1234567890"))["success"])
+            bili.assert_awaited_once_with("bvid", "BV1234567890")
+            self.assertTrue((await self.plugin.info(bare_id))["success"])
+            douyin.assert_awaited_once_with(bare_id)
+
+            link = "https://www.douyin.com/video/7123456789012345678"
+            await self.plugin.inject(
+                message={**message, "processed_plain_text": f"对比 BV1234567890 {link}"}
+            )
+            self.assertIn("抖音视频信息", self.plugin.references.records[("chat", "42")][1])
+            douyin.assert_awaited_with("7123456789012345678")
+
+            ambiguous = f"{link} https://b23.tv/fixture"
+            await self.plugin.inject(
+                message={**message, "message_id": "43", "processed_plain_text": ambiguous}
+            )
+            self.assertNotIn(("chat", "43"), self.plugin.references.records)
+            result = await self.plugin.info(ambiguous)
+            self.assertFalse(result["success"])
+            self.assertIn("多个视频链接或编号", result["content"])
+            stream.assert_not_called()
 
     async def test_open_source_choices_are_exclusive_and_never_start_analysis(self):
         self.plugin.read = AsyncMock(return_value={"success": True})

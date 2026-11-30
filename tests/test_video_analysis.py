@@ -11,6 +11,8 @@ from threading import Barrier, Event
 import unittest
 from unittest.mock import AsyncMock, patch
 
+import httpx
+
 from neko_video.analysis_store import AnalysisStore
 from neko_video.assets import MediaAssets
 from neko_video.config import Config
@@ -220,6 +222,27 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.transcribe.assert_not_awaited()
         self.generate.assert_not_awaited()
 
+    async def test_expiry_after_asr_preserves_unknown_and_withholds_transcript(self):
+        async def transcribe(audio):
+            self.assets.items[self.key].expires = self.assets.clock()
+            return {"success": True, "text": "withheld synthetic transcript"}
+
+        self.transcribe.side_effect = transcribe
+        result = await self.service.read(self.key, "a", include_audio=True)
+        self.assertFalse(result["success"])
+        self.assertIn("媒体编号已失效", result["content"])
+        self.assertIn("分析结果未知", result["content"])
+        self.assertIn("禁止重试", result["content"])
+        self.assertNotIn("未提交", result["content"])
+        self.assertNotIn("可重新open", result["content"])
+        self.assertNotIn("withheld synthetic transcript", result["content"])
+        self.assertEqual(
+            await self.service.db("get", *next(iter(self.service.handles.values()))),
+            {"state": "unknown"},
+        )
+        self.transcribe.assert_awaited_once()
+        self.generate.assert_not_awaited()
+
     async def test_visual_failure_after_asr_never_repeats_audio(self):
         self.cfg.asr.enabled = True
         self.generate.side_effect = TimeoutError()
@@ -317,6 +340,8 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.generate.side_effect = TimeoutError("private supplier detail")
         result = await self.service.read(self.key, "a")
         self.assertFalse(result["success"])
+        self.assertIn("已发起模型调用，分析结果未知", result["content"])
+        self.assertIn("禁止重试", result["content"])
         again = await self.service.read(self.key, "a")
         self.assertFalse(again["success"])
         self.service.handles.clear()
@@ -415,6 +440,48 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.generate.assert_not_awaited()
         self.transcribe.assert_not_awaited()
 
+    async def test_revocation_after_durable_admission_distinguishes_no_model_call(self):
+        real_db = self.service.db
+
+        async def db(name, *args):
+            result = await real_db(name, *args)
+            if name == "admit":
+                self.cfg.analysis.enabled = False
+            return result
+
+        with patch.object(self.service, "db", side_effect=db):
+            result = await self.service.read(self.key, "a", include_audio=True)
+        self.assertFalse(result["success"])
+        self.assertIn("本次未提交模型请求", result["content"])
+        self.assertIn("已保留未决分析记录", result["content"])
+        self.assertIn("禁止重试", result["content"])
+        self.assertEqual(
+            await real_db("get", *next(iter(self.service.handles.values()))), {"state": "unknown"}
+        )
+        self.transcribe.assert_not_awaited()
+        self.generate.assert_not_awaited()
+
+    async def test_timeout_before_admission_returns_may_have_committed_without_model_call(self):
+        real_db = self.service.db
+
+        async def db(name, *args):
+            result = await real_db(name, *args)
+            if name == "admit":
+                raise TimeoutError("synthetic admission deadline after commit")
+            return result
+
+        with patch.object(self.service, "db", side_effect=db):
+            result = await self.service.read(self.key, "a", include_audio=True)
+        self.assertFalse(result["success"])
+        self.assertIn("本次未提交模型请求", result["content"])
+        self.assertIn("分析准入记录状态未确认", result["content"])
+        self.assertIn("禁止重试", result["content"])
+        self.assertEqual(
+            await real_db("get", *next(iter(self.service.handles.values()))), {"state": "unknown"}
+        )
+        self.transcribe.assert_not_awaited()
+        self.generate.assert_not_awaited()
+
     async def test_cancellation_after_admission_persists_unknown(self):
         entered = asyncio.Event()
 
@@ -509,6 +576,32 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(not value["success"] for value in await asyncio.gather(*jobs)))
         self.generate.assert_not_awaited()
 
+    async def test_queue_deadline_reports_no_model_submission(self):
+        deadline = asyncio.timeout(0)
+        with patch("neko_video.video_analysis.asyncio.timeout", return_value=deadline):
+            async with self.service.slot:
+                result = await self.service.read(self.key, "a", include_audio=True)
+        self.assertFalse(result["success"])
+        self.assertIn("超时；本次未提交模型请求", result["content"])
+        self.assertNotIn("未知", result["content"])
+        self.fetcher.assert_not_awaited()
+        self.transcribe.assert_not_awaited()
+        self.generate.assert_not_awaited()
+
+    async def test_download_timeout_and_decode_failure_report_no_model_submission(self):
+        with patch.object(self.service.spool, "download", side_effect=httpx.ReadTimeout("detail")):
+            timeout = await self.service.read(self.key, "a", include_audio=True)
+        self.extractor.side_effect = OSError("detail")
+        failure = await self.service.read(self.key, "a", include_audio=True)
+        for result, reason in ((timeout, "超时"), (failure, "处理失败")):
+            self.assertFalse(result["success"])
+            self.assertIn(f"{reason}；本次未提交模型请求", result["content"])
+            self.assertNotIn("未知", result["content"])
+            self.assertNotIn("detail", result["content"])
+        self.assertIsNone(await self.service.db("get", *next(iter(self.service.handles.values()))))
+        self.transcribe.assert_not_awaited()
+        self.generate.assert_not_awaited()
+
     async def test_changed_hash_and_bad_frame_budget_fail_before_model(self):
         self.assets.items[self.key].digest = "f" * 64
         self.assertFalse((await self.service.read(self.key, "a"))["success"])
@@ -526,6 +619,27 @@ class AnalysisTests(unittest.IsolatedAsyncioTestCase):
         result = await self.service.read(self.key, "a")
         self.assertFalse(result["success"])
         self.assertNotIn("private stale answer", str(result))
+        self.assertIn("已发起模型调用，分析结果未知", result["content"])
+        self.assertNotIn("未提交", result["content"])
+
+    async def test_expiry_after_cache_commit_withholds_body_without_claiming_unknown(self):
+        real_db = self.service.db
+
+        async def db(name, *args):
+            result = await real_db(name, *args)
+            if name == "complete":
+                self.assets.items[self.key].expires = self.assets.clock()
+            return result
+
+        with patch.object(self.service, "db", side_effect=db):
+            result = await self.service.read(self.key, "a")
+        self.assertFalse(result["success"])
+        self.assertIn("分析已完成并写入缓存，本次未返回正文", result["content"])
+        self.assertNotIn("未知", result["content"])
+        self.assertNotIn("可重新open", result["content"])
+        value = await real_db("get", *next(iter(self.service.handles.values())))
+        self.assertEqual(value["state"], "complete")
+        self.generate.assert_awaited_once()
 
     async def test_failure_empty_or_missing_model_body_not_cached_as_success(self):
         for value in [{"success": False, "error": "private"}, {}, {"content": ""}]:

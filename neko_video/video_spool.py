@@ -47,6 +47,18 @@ class VideoSpool:
                 await asyncio.gather(work, return_exceptions=True)
                 raise
 
+    async def discard_unsent(self, path):
+        """Remove only the finalized file returned for this unsent download."""
+        if (
+            path.parent != self.directory
+            or path.suffix != ".mp4"
+            or not OWN_FILE.fullmatch(path.name)
+        ):
+            return
+        async with self.lock:
+            if not self.directory.is_symlink() and not path.is_symlink():
+                path.unlink(missing_ok=True)
+
     def _create(self):
         import uuid
 
@@ -100,10 +112,12 @@ class VideoSpool:
             async with self.lock:
                 target = path.with_suffix(".mp4")
                 path.replace(target)
+                # Transfer the finalized path without another wait for the lock.
+                self.active.discard(path)
                 complete = True
             return target
         finally:
-            async with self.lock:
-                self.active.discard(path)
-                if not complete:
+            if not complete:
+                async with self.lock:
+                    self.active.discard(path)
                     path.unlink(missing_ok=True)
